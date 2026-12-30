@@ -1,25 +1,23 @@
 package models
 
 import (
-    "time"
-
-    "github.com/google/uuid"
+	"github.com/google/uuid"
+	"time"
 )
 
 type Bookmark struct {
-    ID uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()"`
-
-    UserID string `gorm:"type:text;not null;uniqueIndex:idx_user_url"`
-
-    URL           string `gorm:"type:text;not null"`
-    NormalizedURL string `gorm:"type:text;not null;uniqueIndex:idx_user_url"`
-
-    Title        string `gorm:"type:text"`
-    Description  string `gorm:"type:text"`
-    ThumbnailURL string `gorm:"type:text"`
-
-    MetadataStatus string `gorm:"not null;default:pending"`
-
-    CreatedAt time.Time
-    UpdatedAt time.Time
+	ID                        uuid.UUID  `json:"id" gorm:"type:uuid;primaryKey;default:gen_random_uuid()"`
+	UserID                    string     `json:"-"`
+	URL                       string     `json:"url"`
+	NormalizedURL             string     `json:"normalized_url"`
+	Title                     *string    `json:"title"`
+	Description               *string    `json:"description"`
+	ThumbnailURL              *string    `json:"thumbnail_url"`
+	MetadataStatus            string     `json:"metadata_status"`
+	TitleManuallyEdited       bool       `json:"title_manually_edited"`
+	DescriptionManuallyEdited bool       `json:"description_manually_edited"`
+	MetadataFetchedAt         *time.Time `json:"metadata_fetched_at"`
+	SearchVector              string     `json:"-" gorm:"->"`
+	CreatedAt                 time.Time  `json:"created_at"`
+	UpdatedAt                 time.Time  `json:"updated_at"`
 }
