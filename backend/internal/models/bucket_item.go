@@ -1,19 +1,14 @@
 package models
 
 import (
-    "time"
-
-    "github.com/google/uuid"
+	"github.com/google/uuid"
+	"time"
 )
 
 type BucketItem struct {
-    BucketID   uuid.UUID `gorm:"type:uuid;primaryKey"`
-    BookmarkID uuid.UUID `gorm:"type:uuid;primaryKey"`
-
-    Position int `gorm:"not null"`
-    AddedAt  time.Time `gorm:"autoCreateTime"`
-
-    Bucket Bucket `gorm:"foreignKey:BucketID;constraint:OnDelete:CASCADE"`
-
-    Bookmark Bookmark `gorm:"foreignKey:BookmarkID;constraint:OnDelete:CASCADE"`
+	BucketID   uuid.UUID `json:"bucket_id" gorm:"type:uuid;primaryKey"`
+	BookmarkID uuid.UUID `json:"bookmark_id" gorm:"type:uuid;primaryKey"`
+	UserID     string    `json:"-"`
+	Position   int       `json:"position"`
+	AddedAt    time.Time `json:"added_at" gorm:"autoCreateTime"`
 }
