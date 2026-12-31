@@ -1,6 +1,6 @@
 # Stash
 
-Backend for a universal bookmarking app. Bookmarks can belong to multiple buckets, carry tags, and be searched with PostgreSQL full-text search. Metadata extraction runs asynchronously through a persistent PostgreSQL queue inside the API process.
+Universal bookmarking app with a Go API and a responsive React frontend. Bookmarks can belong to multiple buckets, carry tags, and be searched with case-insensitive partial matches across titles, descriptions, URLs and tags. Metadata extraction runs asynchronously through a persistent PostgreSQL queue inside the API process.
 
 ## Run locally
 
@@ -33,6 +33,7 @@ The process loads `.env` from its working directory; existing environment variab
 | `DATABASE_URL` | Required PostgreSQL connection URL; keep production TLS enabled |
 | `AUTH_URL` | Required HTTPS URL from Neon Auth settings, including its auth path |
 | `JWKS_URL` | Required HTTPS JWKS endpoint from the same Neon Auth instance |
+| `APP_ENV` | `production`; `development` adds the two exact local Vite origins on port 5173 |
 | `PORT` | `8080` |
 | `CORS_ORIGINS` | Empty; comma-separated exact browser origins without trailing slashes |
 | `METADATA_WORKERS` | `3`, range 1–32 |
@@ -51,7 +52,7 @@ Authentication follows [Neon's Managed Better Auth JWT documentation](https://ne
 
 `routes → middleware → handlers → services → repositories → PostgreSQL`, with constructor injection in `cmd/api`. DTOs distinguish omitted PATCH fields from explicit `null`. GORM models follow SQL migrations, including ownership columns and read-only generated `search_vector`. GORM handles CRUD; parameterized SQL handles search predicates and transactional queue claims. No local users table is created.
 
-Bookmark creation and its single queue job commit together. The database unique constraint handles simultaneous duplicate saves. Normalization lowercases scheme/host, removes default ports/fragments, and supplies `/` for an empty path; paths, escaped paths and query parameter order/values are preserved. Existing non-normalized data is not rewritten.
+Bookmark creation, its single queue job and initial tag/bucket assignments commit together. Bookmark PATCH can replace tag and bucket memberships atomically with metadata edits; omitted relationship fields are preserved. Search ANDs whitespace-separated terms across partial title/description/URL/tag matches and composes with all filters and pagination. The database unique constraint handles simultaneous duplicate saves. Normalization lowercases scheme/host, removes default ports/fragments, and supplies `/` for an empty path; paths, escaped paths and query parameter order/values are preserved. Existing non-normalized data is not rewritten.
 
 Workers claim due jobs using `FOR UPDATE SKIP LOCKED`, commit before HTTP requests, and finish with a lock token check. Attempts are counted when claimed: one initial attempt and three retries, with 5s, 10s and 20s backoff. Expired leases can be reclaimed; an expired fourth claim becomes failed. Shutdown cancels in-flight fetches and leaves their leases recoverable. Job and bookmark state changes commit together. SQL `CASE` expressions preserve manual title/description edits, including null and empty strings, during concurrent extraction. Refresh reuses the job, resets completed/failed jobs, and is idempotent while pending/processing.
 
@@ -82,4 +83,21 @@ TEST_DATABASE_URL='postgres://stash_test:local_test_only@127.0.0.1:55439/stash_t
 docker stop stash-mvp-test-db
 ```
 
-Tests create a random schema within the test database, apply the unchanged migration SQL, and drop only that schema afterward. They never load `.env`, migrate or reset the application database, or invoke Neon Auth. Integration coverage includes CRUD, actual signed JWT authentication through HTTP, ownership isolation, database duplicate prevention and rollback, full-text/tag search and combined filters, bucket ordering, parallel queue claims, retries, lease recovery, stale token rejection, and manual edit preservation. Unit tests cover JWT claim validation/key rotation and metadata URL/SSRF controls, extraction fallbacks, content types and body limits.
+Tests create a random schema within the test database, apply the unchanged migration SQL, and drop only that schema afterward. They never load `.env`, migrate or reset the application database, or invoke Neon Auth. Integration coverage includes CRUD, actual signed JWT authentication through HTTP, ownership isolation, database duplicate prevention and rollback, partial/tag search, literal wildcard escaping, combined filters and pagination, transactional relationship assignment and rollback, bucket ordering, parallel queue claims, retries, lease recovery, stale token rejection, and manual edit preservation. Unit tests cover JWT claim validation/key rotation and metadata URL/SSRF controls, extraction fallbacks, content types and body limits.
+
+
+## Frontend
+
+The React/TypeScript frontend lives in `frontend/`. It uses Vite, Tailwind CSS, React Router, TanStack Query, Lucide and Neon Auth, and connects to the existing Go API. See [frontend setup and validation](frontend/README.md) for public environment variables, trusted-origin configuration, responsive UI features and browser tests.
+
+```sh
+cd frontend
+npm ci
+cp .env.example .env.local
+# Configure VITE_API_URL and VITE_AUTH_URL, then:
+npm run dev
+```
+
+The existing bookmark POST/PATCH APIs accept relationship IDs; no new endpoints or schema migrations are required.
+
+For local integration, keep `VITE_API_URL=http://localhost:8080/api/v1` in the frontend environment. Put `APP_ENV=development` and `CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173` in **backend/.env**, then restart the Go process. `CORS_ALLOWED_ORIGINS` is not a Stash variable, and backend settings in frontend/.env have no effect. Neon Auth has its own trusted-origin list: enable localhost access and explicitly allow the frontend origin you use, including `http://127.0.0.1:5173` when using that address. See the frontend README for the live-account check.
