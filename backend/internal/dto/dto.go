@@ -15,10 +15,14 @@ func (s *OptionalString) UnmarshalJSON(b []byte) error {
 
 type CreateBookmark struct {
 	URL         string         `json:"url"`
+	BucketID    *string        `json:"bucket_id"`
+	TagIDs      []string       `json:"tag_ids"`
 	Title       OptionalString `json:"title"`
 	Description OptionalString `json:"description"`
 }
 type PatchBookmark struct {
+	TagIDs      *[]string      `json:"tag_ids"`
+	BucketIDs   *[]string      `json:"bucket_ids"`
 	Title       OptionalString `json:"title"`
 	Description OptionalString `json:"description"`
 }

@@ -41,15 +41,22 @@ func (s *Service) CreateBookmark(ctx context.Context, u string, input dto.Create
 		return models.Bookmark{}, e
 	}
 	b := models.Bookmark{UserID: u, URL: strings.TrimSpace(input.URL), NormalizedURL: normalized, Title: input.Title.Value, Description: input.Description.Value, TitleManuallyEdited: input.Title.Set, DescriptionManuallyEdited: input.Description.Set, MetadataStatus: "pending"}
-	e = s.repo.CreateBookmark(ctx, &b)
+	var buckets []string
+	if input.BucketID != nil {
+		buckets = []string{*input.BucketID}
+	}
+	if e = relationshipIDs(buckets, input.TagIDs); e != nil {
+		return models.Bookmark{}, e
+	}
+	e = s.repo.CreateBookmarkWithAssignments(ctx, &b, buckets, input.TagIDs)
 	return b, e
 }
 func (s *Service) Bookmark(ctx context.Context, u, id string) (models.Bookmark, error) {
 	return s.repo.Bookmark(ctx, u, id)
 }
 func (s *Service) PatchBookmark(ctx context.Context, u, id string, in dto.PatchBookmark) (models.Bookmark, error) {
-	if !in.Title.Set && !in.Description.Set {
-		return models.Bookmark{}, invalid("provide title or description")
+	if !in.Title.Set && !in.Description.Set && in.TagIDs == nil && in.BucketIDs == nil {
+		return models.Bookmark{}, invalid("provide title, description, tag_ids or bucket_ids")
 	}
 	if e := validateText(in.Title, 2000); e != nil {
 		return models.Bookmark{}, e
@@ -66,7 +73,14 @@ func (s *Service) PatchBookmark(ctx context.Context, u, id string, in dto.PatchB
 		patch["description"] = in.Description.Value
 		patch["description_manually_edited"] = true
 	}
-	return s.repo.PatchBookmark(ctx, u, id, patch)
+	for _, ids := range []*[]string{in.TagIDs, in.BucketIDs} {
+		if ids != nil {
+			if e := relationshipIDs(*ids); e != nil {
+				return models.Bookmark{}, e
+			}
+		}
+	}
+	return s.repo.PatchBookmarkWithAssignments(ctx, u, id, patch, in.BucketIDs, in.TagIDs)
 }
 func (s *Service) DeleteBookmark(ctx context.Context, u, id string) error {
 	return s.repo.DeleteBookmark(ctx, u, id)
@@ -162,4 +176,25 @@ func (s *Service) RemoveBucketItem(ctx context.Context, u, bucket, bookmark stri
 }
 func (s *Service) BookmarkTag(ctx context.Context, u, bookmark, tag string, add bool) error {
 	return s.repo.BookmarkTag(ctx, u, bookmark, tag, add)
+}
+
+// Validate before opening a transaction; ownership is checked again inside it.
+func relationshipIDs(groups ...[]string) error {
+	for _, ids := range groups {
+		if len(ids) > 1000 {
+			return invalid("at most 1000 relationship IDs are allowed")
+		}
+		seen := map[uuid.UUID]bool{}
+		for _, id := range ids {
+			if e := ID(id); e != nil {
+				return e
+			}
+			parsed, _ := uuid.Parse(id)
+			if seen[parsed] {
+				return invalid("duplicate relationship ID")
+			}
+			seen[parsed] = true
+		}
+	}
+	return nil
 }

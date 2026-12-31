@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm/clause"
 	"stash/backend/internal/dto"
 	"stash/backend/internal/models"
-	"time"
+	"strings"
 )
 
 var (
@@ -39,31 +39,18 @@ func classify(err error) error {
 	return err
 }
 func (r *Repository) CreateBookmark(ctx context.Context, b *models.Bookmark) error {
-	return classify(r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := tx.Create(b).Error; e != nil {
-			return e
-		}
-		return tx.Create(&models.MetadataJob{BookmarkID: b.ID, Status: "pending", NextAttemptAt: time.Now()}).Error
-	}))
+	return r.CreateBookmarkWithAssignments(ctx, b, nil, nil)
 }
+
 func (r *Repository) Bookmark(ctx context.Context, user, id string) (models.Bookmark, error) {
 	var b models.Bookmark
 	e := r.db.WithContext(ctx).Where("user_id = ? AND id = ?", user, id).First(&b).Error
 	return b, classify(e)
 }
 func (r *Repository) PatchBookmark(ctx context.Context, user, id string, patch map[string]any) (models.Bookmark, error) {
-	var b models.Bookmark
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND id = ?", user, id).First(&b).Error; e != nil {
-			return e
-		}
-		if e := tx.Model(&b).Updates(patch).Error; e != nil {
-			return e
-		}
-		return tx.First(&b, "id = ?", b.ID).Error
-	})
-	return b, classify(err)
+	return r.PatchBookmarkWithAssignments(ctx, user, id, patch, nil, nil)
 }
+
 func (r *Repository) DeleteBookmark(ctx context.Context, user, id string) error {
 	return classify(r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Lock the job before the bookmark, matching claim/finish/refresh lock order.
@@ -95,11 +82,15 @@ func (r *Repository) ListBookmarks(ctx context.Context, user string, f dto.List)
 	if f.Status != "" {
 		q = q.Where("bookmarks.metadata_status = ?", f.Status)
 	}
-	if f.Search != "" {
-		q = q.Where(`(bookmarks.search_vector @@ plainto_tsquery('simple', ?) OR EXISTS (
+	// Each whitespace-separated term must occur in a field or an owned tag.
+	// Escape LIKE metacharacters: user text is literal, not a wildcard pattern.
+	for _, term := range strings.Fields(f.Search) {
+		pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(term) + "%"
+		q = q.Where(`(bookmarks.title ILIKE ? OR bookmarks.description ILIKE ? OR bookmarks.url ILIKE ? OR EXISTS (
  SELECT 1 FROM bookmark_tags bt JOIN tags t ON t.id = bt.tag_id AND t.user_id = bt.user_id
- WHERE bt.bookmark_id = bookmarks.id AND bt.user_id = ? AND to_tsvector('simple', t.name) @@ plainto_tsquery('simple', ?)))`, f.Search, user, f.Search)
+ WHERE bt.bookmark_id = bookmarks.id AND bt.user_id = ? AND t.name ILIKE ?))`, pattern, pattern, pattern, user, pattern)
 	}
+
 	var total int64
 	if e := q.Count(&total).Error; e != nil {
 		return nil, 0, e
