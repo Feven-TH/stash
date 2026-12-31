@@ -441,6 +441,41 @@ func TestHTTPAuthenticationValidationAndIsolation(t *testing.T) {
 			t.Errorf("%s %s: %d want %d: %s", tc.method, tc.path, res.Code, tc.status, res.Body)
 		}
 	}
+
+	// Exercise the extended JSON contract through the actual HTTP handlers and DB.
+	group := bucket(t, s, "alice", "HTTP collection")
+	label := tag(t, s, "alice", "HTTP-PartialTag")
+	body := fmt.Sprintf(`{"url":"https://example.com/http-assigned","title":"Searchable interfaces","bucket_id":%q,"tag_ids":[%q]}`, group.ID.String(), label.ID.String())
+	created := call("POST", "/api/v1/bookmarks", body, token("alice"))
+	if created.Code != 201 {
+		t.Fatal("assigned HTTP create", created.Code, created.Body)
+	}
+	var envelope struct {
+		Data models.Bookmark `json:"data"`
+	}
+	must(t, json.Unmarshal(created.Body.Bytes(), &envelope))
+	searchURL := "/api/v1/bookmarks?q=INTER%20partial&bucket_id=" + group.ID.String() + "&tag_id=" + label.ID.String() + "&limit=1"
+	found := call("GET", searchURL, "", token("alice"))
+	var page struct {
+		Data       []models.Bookmark `json:"data"`
+		Pagination dto.Page          `json:"pagination"`
+	}
+	must(t, json.Unmarshal(found.Body.Bytes(), &page))
+	if found.Code != 200 || page.Pagination.Total != 1 || len(page.Data) != 1 || page.Data[0].ID != envelope.Data.ID {
+		t.Fatal("HTTP partial search", found.Code, found.Body)
+	}
+	cleared := call("PATCH", "/api/v1/bookmarks/"+envelope.Data.ID.String(), `{"tag_ids":[],"bucket_ids":[]}`, token("alice"))
+	if cleared.Code != 200 {
+		t.Fatal("HTTP assignment clear", cleared.Code, cleared.Body)
+	}
+	found = call("GET", searchURL, "", token("alice"))
+	must(t, json.Unmarshal(found.Body.Bytes(), &page))
+	if found.Code != 200 || page.Pagination.Total != 0 {
+		t.Fatal("HTTP assignments not cleared")
+	}
+	if res := call("POST", "/api/v1/bookmarks", fmt.Sprintf(`{"url":"https://example.com/invalid-tags","tag_ids":[%q,%q]}`, label.ID.String(), label.ID.String()), token("alice")); res.Code != 400 {
+		t.Fatal("duplicate HTTP tag IDs", res.Code)
+	}
 	req := httptest.NewRequest("OPTIONS", "/api/v1/bookmarks", nil)
 	req.Header.Set("Origin", "https://app.example")
 	req.Header.Set("Access-Control-Request-Method", "POST")
