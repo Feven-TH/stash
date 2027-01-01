@@ -11,7 +11,7 @@ import (
 )
 
 type Config struct {
-	Port, DatabaseURL, AuthURL, JWKSURL                     string
+	Environment, Port, DatabaseURL, AuthURL, JWKSURL        string
 	CORSOrigins                                             []string
 	Workers                                                 int
 	PollInterval, Lease, MetadataTimeout                    time.Duration
@@ -20,7 +20,10 @@ type Config struct {
 
 func Load() (Config, error) {
 	_ = godotenv.Load()
-	c := Config{Port: env("PORT", "8080"), DatabaseURL: os.Getenv("DATABASE_URL"), AuthURL: os.Getenv("AUTH_URL"), JWKSURL: os.Getenv("JWKS_URL")}
+	c := Config{Environment: env("APP_ENV", "production"), Port: env("PORT", "8080"), DatabaseURL: os.Getenv("DATABASE_URL"), AuthURL: os.Getenv("AUTH_URL"), JWKSURL: os.Getenv("JWKS_URL")}
+	if c.Environment != "development" && c.Environment != "production" {
+		return c, fmt.Errorf("APP_ENV must be development or production")
+	}
 	if c.DatabaseURL == "" {
 		return c, fmt.Errorf("DATABASE_URL is required")
 	}
@@ -52,6 +55,19 @@ func Load() (Config, error) {
 				return c, fmt.Errorf("CORS_ORIGINS must contain exact HTTP(S) origins")
 			}
 			c.CORSOrigins = append(c.CORSOrigins, origin)
+		}
+	}
+	if c.Environment == "development" {
+		for _, local := range []string{"http://localhost:5173", "http://127.0.0.1:5173"} {
+			found := false
+			for _, origin := range c.CORSOrigins {
+				if origin == local {
+					found = true
+				}
+			}
+			if !found {
+				c.CORSOrigins = append(c.CORSOrigins, local)
+			}
 		}
 	}
 	return c, nil
